@@ -2,6 +2,35 @@
 
 > 全市场 24,550+ 只公募基金的数据分析、组合诊断与 AI 智能报告平台。
 
+## 🚀 快速安装
+
+### 方式 1：在 Claude Code / Codex 中一句话安装
+
+直接对 AI 说：
+
+> **"帮我从 https://github.com/Linrupin/jidao 安装 fund-insight-hub MCP 工具"**
+
+AI 会自动读取仓库中的 `CLAUDE.md` / `AGENTS.md`，执行安装并配置好 MCP。
+
+### 方式 2：终端一键安装
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Linrupin/jidao/main/install.sh | bash
+```
+
+安装完成后重开终端，即可使用：
+
+```bash
+fih test           # 测试连接
+fih popular        # 热门基金 Top 10
+fih search 易方达   # 搜索基金
+fih news           # 最新资讯
+```
+
+### 方式 3：Claude Code Slash Command
+
+在项目目录下执行 `/install-fund-insight-hub`（需先 clone 本仓库）。
+
 ## 项目组成
 
 ```
