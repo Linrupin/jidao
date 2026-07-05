@@ -1,0 +1,4 @@
+# Fund Insight Hub MCP Server 依赖
+# 安装：pip install -r mcp_server/requirements.txt
+mcp>=1.28.0
+httpx>=0.27.0

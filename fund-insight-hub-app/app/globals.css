@@ -1,0 +1,75 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary: #0B2545;
+  --color-primary-tint-1: #133561;
+  --color-primary-tint-2: #1E4A7A;
+  --color-primary-tint-5: #4A7DAE;
+  --color-primary-tint-6: #A8C0D9;
+  --color-primary-tint-7: #CFDAE8;
+  --color-primary-tint-8: #E8EEF4;
+  --color-primary-tint-9: #F4F7FA;
+  --color-accent: #C8A24B;
+  --color-accent-tint-1: #D6B468;
+  --color-accent-tint-2: #E0C68A;
+  --color-up: #16A085;
+  --color-up-bg: #E6F5F1;
+  --color-down: #C0392B;
+  --color-down-bg: #FAEAE8;
+  --color-flat: #7F8C8D;
+  --color-bg: #F4F7FA;
+  --color-surface: #FFFFFF;
+  --color-surface-2: #F8FAFC;
+  --color-border: #E1E7EE;
+  --color-border-strong: #C8D2DE;
+  --color-text: #0F1B2D;
+  --color-text-muted: #5A6B7E;
+  --color-text-subtle: #8A99AC;
+  --font-sans: "Inter", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", Menlo, monospace;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --shadow-sm: 0 1px 2px rgba(11, 37, 69, 0.04);
+  --shadow-md: 0 4px 12px rgba(11, 37, 69, 0.05);
+  --shadow-lg: 0 8px 28px rgba(11, 37, 69, 0.10);
+}
+
+@layer base {
+  body {
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  th { white-space: nowrap; }
+  td, th { word-break: break-word; }
+}
+
+@layer utilities {
+  .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .text-up { color: #16A085; }
+  .text-down { color: #C0392B; }
+  .text-flat { color: #7F8C8D; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  .fi-pulse-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--color-up);
+    animation: fi-pulse 2s infinite;
+  }
+}
+
+@keyframes fi-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(22, 160, 133, 0.5); }
+  70% { box-shadow: 0 0 0 6px rgba(22, 160, 133, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(22, 160, 133, 0); }
+}
+
+/* toast / 弹层淡入 */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
