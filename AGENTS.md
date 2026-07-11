@@ -4,7 +4,17 @@
 
 **Fund Insight Hub** 是一个公募基金投资洞察 MCP Server。
 
-提供工具：基金搜索（24,550+只）、基金详情、热门排行、财经资讯、市场行情、AI 组合分析报告（GLM-5.2）。
+提供 9 个工具：基金搜索（24,550+只）、基金详情、热门排行、财经资讯、市场行情、AI 组合分析报告（GLM-5.2）、单基金诊断、基金横向对比、风险偏好候选池。
+
+## 基金诊断 Skill
+
+当用户要求“诊断基金”“比较基金”或“按风险偏好找基金”时，读取并遵守 `.trae/skills/fund-diagnosis/SKILL.md`。
+
+- 单基金：调用 `diagnose_fund(code, investor_risk?)`
+- 2–5 只基金：调用 `compare_funds(codes, investor_risk?)`
+- 风险偏好候选池：调用 `find_funds_by_profile(investor_risk, horizon?, fund_type?, limit?)`
+
+诊断仅基于历史公开数据整理和风险教育，不承诺收益、不提供直接买卖指令。
 
 ## 安装
 

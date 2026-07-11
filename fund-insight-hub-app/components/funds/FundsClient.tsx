@@ -19,6 +19,7 @@ export default function FundsClient() {
     type: 'all', size: 'all', risk: 'all', ret: 'all',
     keyword: '', sort: 'oneYearReturn', order: 'desc',
   });
+  const [recommendation, setRecommendation] = useState<{ goal: string; horizon: string; risk: string } | null>(null);
 
   // 服务端分页状态
   const [page, setPage] = useState(1);
@@ -31,6 +32,21 @@ export default function FundsClient() {
   const [debouncedKeyword, setDebouncedKeyword] = useState(filter.keyword);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reqId = useRef(0); // 用于丢弃过期请求
+
+  // 注册后会携带推荐偏好进入本页：将风险偏好转为真实的基金筛选条件。
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('recommend') !== '1') return;
+    const risk = params.get('risk');
+    const validRisks = new Set(['low', 'mlow', 'mid', 'mhigh', 'high']);
+    const selectedRisk = risk && validRisks.has(risk) ? risk : 'mid';
+    setFilter((current) => ({ ...current, risk: selectedRisk, sort: 'oneYearReturn', order: 'desc' }));
+    setRecommendation({
+      goal: params.get('goal') || '资产稳健增值',
+      horizon: params.get('horizon') || '3–5 年',
+      risk: selectedRisk,
+    });
+  }, []);
 
   useEffect(() => {
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
@@ -104,6 +120,28 @@ export default function FundsClient() {
 
   return (
     <>
+      {recommendation && (
+        <div className="mb-4 flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-3 rounded-md border border-accent/30 bg-accent/10">
+          <div className="w-8 h-8 shrink-0 grid place-items-center rounded-full bg-accent/20 text-accent">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20V10" /><path d="M18 20V4" /><path d="M6 20v-6" /></svg>
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="m-0 text-sm font-semibold text-[var(--color-text)]">已按你的偏好筛选基金</p>
+            <p className="m-0.5 text-xs text-[var(--color-text-muted)]">目标：{recommendation.goal} · 期限：{recommendation.horizon} · 可随时通过筛选器调整</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setRecommendation(null);
+              setFilter({ type: 'all', size: 'all', risk: 'all', ret: 'all', keyword: '', sort: 'oneYearReturn', order: 'desc' });
+              window.history.replaceState({}, '', window.location.pathname);
+            }}
+            className="text-xs text-primary font-medium hover:underline"
+          >
+            清除推荐条件
+          </button>
+        </div>
+      )}
       <FundFilterBar filter={filter} onChange={setFilter} total={total} />
 
       {error && (

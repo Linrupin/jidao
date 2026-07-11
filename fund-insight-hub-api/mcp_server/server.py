@@ -18,6 +18,9 @@
   - search_news               财经资讯搜索
   - get_market_indices        主要市场指数行情
   - generate_portfolio_report AI 组合分析报告（GLM-5.2）
+  - diagnose_fund             单基金多维诊断
+  - compare_funds             多基金横向对比
+  - find_funds_by_profile     按风险偏好筛选候选基金
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ import asyncio
 import json
 import os
 import sys
+from statistics import mean
 from typing import Any
 from urllib.parse import urlencode
 
@@ -47,7 +51,8 @@ async def api_get(path: str, params: dict | None = None) -> Any:
         clean = {k: v for k, v in params.items() if v is not None}
         qs = urlencode(clean)
         url = f"{url}?{qs}" if qs else url
-    async with httpx.AsyncClient(timeout=30) as client:
+    timeout = httpx.Timeout(connect=10.0, read=45.0, write=30.0, pool=10.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.get(url)
         resp.raise_for_status()
         body = resp.json()
@@ -239,6 +244,244 @@ async def generate_portfolio_report(holdings_json: str) -> str:
 
     data = await api_post("/report/generate", {"holdings": holdings})
     return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+# ─── 基金诊断辅助函数 ──────────────────────────────────
+def _num(value: Any) -> float | None:
+    """安全转换数值，保留数据缺失语义。"""
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _score_range(value: float | None, good: float, bad: float, higher_is_better: bool = True) -> int | None:
+    """将连续指标映射到 0-100 分；无数据不强行打分。"""
+    if value is None:
+        return None
+    if higher_is_better:
+        if value >= good:
+            return 100
+        if value <= bad:
+            return 0
+        return round((value - bad) / (good - bad) * 100)
+    if value <= good:
+        return 100
+    if value >= bad:
+        return 0
+    return round((bad - value) / (bad - good) * 100)
+
+
+def _risk_label(level: int | None) -> str:
+    return {1: "低风险", 2: "中低风险", 3: "中风险", 4: "中高风险", 5: "高风险"}.get(level, "风险等级待补充")
+
+
+def _fund_diagnosis(item: dict, investor_risk: str | None = None) -> dict:
+    """用真实基金字段生成可解释诊断，不预测未来收益。"""
+    one_year = _num(item.get("oneYearReturn"))
+    sharpe = _num(item.get("sharpe"))
+    drawdown = _num(item.get("maxDrawdown"))
+    volatility = _num(item.get("volatility"))
+    risk = item.get("risk5Level")
+    risk = int(risk) if risk is not None else None
+
+    scores = {
+        "收益表现": _score_range(one_year, 30, -15),
+        "风险调整后收益": _score_range(sharpe, 1.2, 0),
+        "回撤控制": _score_range(abs(drawdown) if drawdown is not None else None, 10, 35, False),
+        "波动控制": _score_range(volatility, 12, 35, False),
+    }
+    usable = [score for score in scores.values() if score is not None]
+    overall = round(mean(usable)) if usable else None
+
+    observations: list[dict[str, str]] = []
+    if one_year is None:
+        observations.append({"level": "info", "title": "收益数据待补充", "detail": "无法据此评估近一年表现，请结合更长周期净值与同类排名判断。"})
+    elif one_year >= 30:
+        observations.append({"level": "info", "title": "近一年表现较强", "detail": f"近一年收益为 {one_year:.2f}%，但单一周期不代表未来表现。"})
+    elif one_year < 0:
+        observations.append({"level": "warn", "title": "近一年出现回撤", "detail": f"近一年收益为 {one_year:.2f}%，应结合风险承受能力和持有期限审视。"})
+    if sharpe is not None and sharpe < 0.5:
+        observations.append({"level": "warn", "title": "风险调整后收益偏弱", "detail": f"夏普比率为 {sharpe:.2f}，需警惕收益未充分覆盖波动风险。"})
+    elif sharpe is not None and sharpe >= 1:
+        observations.append({"level": "info", "title": "风险调整后收益较好", "detail": f"夏普比率为 {sharpe:.2f}，仅反映历史区间的风险收益效率。"})
+    if drawdown is not None and abs(drawdown) >= 25:
+        observations.append({"level": "warn", "title": "历史回撤较大", "detail": f"最大回撤为 {drawdown:.2f}%，可能不适合无法承受较大波动的投资者。"})
+    if volatility is not None and volatility >= 25:
+        observations.append({"level": "warn", "title": "波动水平较高", "detail": f"历史波动率为 {volatility:.2f}%，应避免以短期涨跌作为配置依据。"})
+
+    profile_map = {"low": 1, "mlow": 2, "mid": 3, "mhigh": 4, "high": 5}
+    profile_risk = profile_map.get((investor_risk or "").lower())
+    suitability = "未提供风险偏好，无法判断适配性"
+    if profile_risk and risk:
+        gap = risk - profile_risk
+        if gap >= 2:
+            suitability = "风险等级明显高于所选偏好，建议先确认最大可承受回撤"
+            observations.append({"level": "warn", "title": "与风险偏好不完全匹配", "detail": f"基金为{_risk_label(risk)}，高于你的{_risk_label(profile_risk)}偏好。"})
+        elif gap <= -2:
+            suitability = "风险等级明显低于所选偏好，可作为组合中的稳健部分关注"
+        else:
+            suitability = "风险等级与所选偏好大致匹配，仍需核对持有期限和现有组合"
+
+    return {
+        "fund": item,
+        "overallScore": overall,
+        "scoreNote": "评分基于可得的近一年收益、夏普比率、最大回撤和波动率进行历史数据归纳，不构成投资建议。",
+        "dimensions": scores,
+        "riskLabel": _risk_label(risk),
+        "suitability": suitability,
+        "observations": observations or [{"level": "info", "title": "数据概览", "detail": "当前可得指标未触发显著风险提示，建议结合基金类型、持有期限和组合集中度进一步判断。"}],
+        "disclaimer": "本诊断仅基于历史公开数据作信息整理，不预测未来收益、不构成买卖或配置建议。基金投资有风险。",
+    }
+
+
+async def _load_exact_funds(codes: list[str]) -> list[dict]:
+    """通过既有公开 API 查询基金，按输入顺序返回精确匹配项。"""
+    result: list[dict] = []
+    for code in codes:
+        data = await api_get("/funds/search", {"keyword": code, "size": 10})
+        item = next((row for row in data.get("items", []) if row.get("code") == code), None)
+        if item:
+            result.append(item)
+    return result
+
+
+def _upstream_error(exc: Exception) -> str:
+    """将数据服务故障转换为 MCP 可消费的结构化结果。"""
+    if isinstance(exc, httpx.TimeoutException):
+        payload = {
+            "error": "基金数据服务响应超时，请稍后重试。",
+            "code": "UPSTREAM_TIMEOUT",
+        }
+    elif isinstance(exc, httpx.HTTPStatusError):
+        payload = {
+            "error": "基金数据服务暂不可用，请稍后重试。",
+            "code": "UPSTREAM_HTTP_ERROR",
+            "statusCode": exc.response.status_code,
+        }
+    elif isinstance(exc, httpx.HTTPError):
+        payload = {
+            "error": "基金数据服务连接失败，请检查服务地址或网络后重试。",
+            "code": "UPSTREAM_NETWORK_ERROR",
+        }
+    else:
+        payload = {
+            "error": "基金数据服务返回异常，请稍后重试。",
+            "code": "UPSTREAM_DATA_ERROR",
+        }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+# ─── 工具 7：单基金诊断 ────────────────────────────────
+@mcp.tool()
+async def diagnose_fund(code: str, investor_risk: str | None = None) -> str:
+    """对单只公募基金进行多维历史数据体检。
+
+    诊断覆盖收益表现、风险调整后收益（夏普）、历史最大回撤、波动水平与风险偏好适配性。
+    输出仅用于信息整理和风险教育，不会给出买卖指令或收益承诺。
+
+    Args:
+        code: 6 位基金代码，如 "001606"。
+        investor_risk: 可选投资者风险偏好：low、mlow、mid、mhigh、high。
+    """
+    normalized_code = code.strip()
+    if not normalized_code:
+        return json.dumps({"error": "请提供基金代码"}, ensure_ascii=False)
+    if investor_risk and investor_risk.lower() not in {"low", "mlow", "mid", "mhigh", "high"}:
+        return json.dumps({"error": "investor_risk 必须是 low、mlow、mid、mhigh、high 之一"}, ensure_ascii=False)
+    try:
+        funds = await _load_exact_funds([normalized_code])
+    except (httpx.HTTPError, ValueError, json.JSONDecodeError) as exc:
+        return _upstream_error(exc)
+    if not funds:
+        return json.dumps({"error": f"未找到基金代码 {normalized_code} 的数据"}, ensure_ascii=False)
+    return json.dumps(_fund_diagnosis(funds[0], investor_risk), ensure_ascii=False, indent=2)
+
+
+# ─── 工具 8：基金横向对比 ──────────────────────────────
+@mcp.tool()
+async def compare_funds(codes: str, investor_risk: str | None = None) -> str:
+    """横向比较 2-5 只基金的历史风险收益特征。
+
+    Args:
+        codes: 基金代码，使用英文逗号分隔，例如 "001606,110011,005827"。
+        investor_risk: 可选投资者风险偏好，用于展示风险匹配提示。
+    """
+    code_list = list(dict.fromkeys(code.strip() for code in codes.split(",") if code.strip()))
+    if len(code_list) < 2:
+        return json.dumps({"error": "请提供至少 2 只基金代码进行对比"}, ensure_ascii=False)
+    if len(code_list) > 5:
+        return json.dumps({"error": "单次最多对比 5 只基金"}, ensure_ascii=False)
+    if investor_risk and investor_risk.lower() not in {"low", "mlow", "mid", "mhigh", "high"}:
+        return json.dumps({"error": "investor_risk 必须是 low、mlow、mid、mhigh、high 之一"}, ensure_ascii=False)
+    try:
+        funds = await _load_exact_funds(code_list)
+    except (httpx.HTTPError, ValueError, json.JSONDecodeError) as exc:
+        return _upstream_error(exc)
+    missing = [code for code in code_list if code not in {fund.get("code") for fund in funds}]
+    diagnoses = [_fund_diagnosis(fund, investor_risk) for fund in funds]
+    ranking = sorted(
+        [{"code": row["fund"]["code"], "name": row["fund"]["name"], "historicalScore": row["overallScore"]} for row in diagnoses],
+        key=lambda row: row["historicalScore"] if row["historicalScore"] is not None else -1,
+        reverse=True,
+    )
+    return json.dumps({
+        "comparison": diagnoses,
+        "historicalScoreRanking": ranking,
+        "missingCodes": missing,
+        "comparisonNote": "历史评分用于快速观察指标差异，不代表未来优劣，也不应单独作为选择基金的依据。",
+        "disclaimer": "基金投资有风险。请综合基金类型、持有期限、费用、现有组合及自身风险承受能力独立决策。",
+    }, ensure_ascii=False, indent=2)
+
+
+# ─── 工具 9：按风险偏好发现候选基金 ────────────────────
+@mcp.tool()
+async def find_funds_by_profile(
+    investor_risk: str,
+    horizon: str = "3-5年",
+    fund_type: str | None = None,
+    limit: int = 10,
+) -> str:
+    """依据风险偏好生成基金候选池，并说明筛选逻辑。
+
+    候选池以风险等级和历史风险收益数据筛选，不构成个性化投资建议或收益承诺。
+
+    Args:
+        investor_risk: 必填：low、mlow、mid、mhigh、high。
+        horizon: 计划持有期限，如 "1年以内"、"1-3年"、"3-5年"、"5年以上"。
+        fund_type: 可选基金类型：stock、mix、bond、index、qdii、money。
+        limit: 返回数量，1-30。
+    """
+    risk_map = {
+        "low": "1,2",
+        "mlow": "2,3",
+        "mid": "3",
+        "mhigh": "3,4",
+        "high": "4,5",
+    }
+    selected = risk_map.get(investor_risk.lower())
+    if not selected:
+        return json.dumps({"error": "investor_risk 必须是 low、mlow、mid、mhigh、high 之一"}, ensure_ascii=False)
+    try:
+        data = await api_get("/funds/search", {
+            "risk": selected,
+            "type": fund_type,
+            "sort": "sharpe",
+            "order": "desc",
+            "page": 1,
+            "size": min(max(limit, 1), 30),
+        })
+    except (httpx.HTTPError, ValueError, json.JSONDecodeError) as exc:
+        return _upstream_error(exc)
+    items = data.get("items", [])
+    return json.dumps({
+        "profile": {"risk": investor_risk, "horizon": horizon, "fundType": fund_type},
+        "screeningLogic": f"筛选风险等级 {selected} 的基金，并按历史夏普比率降序展示；持有期限“{horizon}”只作为风险教育提示，不会替代完整适当性评估。",
+        "total": data.get("total", 0),
+        "items": items,
+        "nextStep": "可对候选基金调用 diagnose_fund，或对 2-5 只基金调用 compare_funds 查看历史指标差异。",
+        "disclaimer": "候选结果为数据筛选，不构成推荐、买卖建议或未来收益承诺。",
+    }, ensure_ascii=False, indent=2)
 
 
 # ─── 入口 ──────────────────────────────────────────────
